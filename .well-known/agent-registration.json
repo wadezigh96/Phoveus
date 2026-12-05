@@ -13,6 +13,16 @@
       "name": "A2A",
       "endpoint": "https://phoveus.vercel.app/api/a2a",
       "version": "0.3.0"
+    },
+    {
+      "name": "pancakeswap-pools",
+      "endpoint": "https://phoveus.vercel.app/api/pancakeswap/bsc-pools",
+      "version": "1.0.0"
+    },
+    {
+      "name": "venus-usdt-earn",
+      "endpoint": "https://phoveus.vercel.app/api/venus/usdt-earn",
+      "version": "1.0.0"
     }
   ],
   "registrations": [
