@@ -1,10 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import {
+  acquireLocalLock,
   createLocalExecutionGate,
   normalizeLocalExecutionIntent,
   readBscChainId,
   readBscReceipt,
+  releaseLocalLock,
   SAFE_BSC_TOKENS,
 } from "./phoveus-local-execution.js";
 
@@ -185,6 +191,47 @@ test("expired preview is never executed", async () => {
   assert.equal(calls.filter((args) => args[1] === "deposit").length, 0);
 });
 
+test("preview expiring during execution preflight is never executed", async () => {
+  let clock = 1000;
+  let infoReads = 0;
+  const calls = [];
+  const gate = createLocalExecutionGate({
+    now: () => clock,
+    ttlMs: 1000,
+    receiptPollAttempts: 1,
+    sleepImpl: async () => {},
+    chainReader: async () => "56",
+    runner: async (args) => {
+      calls.push([...args]);
+      if (args[0] === "defi" && args[1] === "investment-info") {
+        infoReads += 1;
+        // Simulate slow RPC/BAW revalidation: the TTL elapses while the
+        // execute() preflight is still awaiting the product re-read.
+        if (infoReads >= 2) clock += 1001;
+        return { success: true, data: product() };
+      }
+      if (args[0] === "defi" && args[1] === "preview") {
+        return {
+          success: true,
+          data: {
+            balanceChange: [{ tokenSymbol: "USDT", tokenAddress: SAFE_BSC_TOKENS.USDT, amount: "-1" }],
+            feeAndContract: { estimatedNetworkFee: { amount: "0.001", tokenSymbol: "BNB" }, interactWith: { address: "0x" + "b".repeat(40) } },
+            warnings: [],
+          },
+        };
+      }
+      return { success: true, data: { txHash: TX_HASH } };
+    },
+    receiptReader: async () => ({ transactionHash: TX_HASH, status: "0x1", blockNumber: "0x10", confirmations: 3 }),
+  });
+  const p = await gate.preview(depositIntent());
+  const result = await gate.execute({ previewId: p.previewId, approvalDigest: p.approvalDigest, confirm: true });
+  assert.equal(result.state, "PREVIEW_EXPIRED_NO_EXECUTION");
+  assert.equal(result.ok, false);
+  assert.equal(result.retryAllowed, false);
+  assert.equal(calls.filter((args) => args[1] === "deposit").length, 0);
+});
+
 test("changed live product after preview invalidates execution", async () => {
   const { gate, calls } = setup({ changeProductAtSecondRead: true });
   const p = await gate.preview(depositIntent());
@@ -250,6 +297,48 @@ test("LP parameters require exactly one valid source and enforce bounds", () => 
     action: "lp-remove", investmentId: INVESTMENT_ID, nftId: "123", ratio: "1", slippageBps: "100",
   });
   assert.equal(remove.nftId, "123");
+});
+
+function deadPid() {
+  const child = spawnSync(process.execPath, ["-e", "process.exit(0)"]);
+  assert.ok(Number.isSafeInteger(child.pid) && child.pid > 0);
+  return child.pid;
+}
+
+test("local lock excludes a second holder and releases cleanly", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "phoveus-lock-"));
+  const lockPath = path.join(dir, "execution.lock");
+  const lock = await acquireLocalLock(lockPath);
+  await assert.rejects(acquireLocalLock(lockPath), /Another Phoveus execution session is active/);
+  await releaseLocalLock(lock, lockPath);
+  await assert.rejects(access(lockPath));
+  const second = await acquireLocalLock(lockPath);
+  await releaseLocalLock(second, lockPath);
+});
+
+test("stale lock recovery admits exactly one of two racing contenders", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "phoveus-lock-"));
+  const lockPath = path.join(dir, "execution.lock");
+  await writeFile(lockPath, JSON.stringify({ pid: deadPid(), startedAt: Date.now() - 60_000, token: "stale-owner" }));
+  const outcomes = await Promise.allSettled([acquireLocalLock(lockPath), acquireLocalLock(lockPath)]);
+  const winners = outcomes.filter((outcome) => outcome.status === "fulfilled");
+  const losers = outcomes.filter((outcome) => outcome.status === "rejected");
+  assert.equal(winners.length, 1);
+  assert.equal(losers.length, 1);
+  // The winner's fresh lock is in place and excludes any further contender.
+  await assert.rejects(acquireLocalLock(lockPath), /Another Phoveus execution session is active/);
+  await releaseLocalLock(winners[0].value, lockPath);
+});
+
+test("releasing a lock never removes a lock owned by another session", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "phoveus-lock-"));
+  const lockPath = path.join(dir, "execution.lock");
+  const lock = await acquireLocalLock(lockPath);
+  // Simulate a competing session's lock having replaced ours on disk.
+  await writeFile(lockPath, JSON.stringify({ pid: process.pid, startedAt: Date.now(), token: "another-owner" }));
+  await releaseLocalLock(lock, lockPath);
+  const current = JSON.parse(await readFile(lockPath, "utf8"));
+  assert.equal(current.token, "another-owner");
 });
 
 test("read-only RPC helpers validate chain, receipt hash, and HTTP failures", async () => {

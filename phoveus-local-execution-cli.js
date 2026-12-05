@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { open, readFile, unlink } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
 import {
+  acquireLocalLock,
   createLocalExecutionGate,
   readBscChainId,
   readBscReceipt,
+  releaseLocalLock,
   SAFE_BSC_TOKENS,
 } from "./phoveus-local-execution.js";
 
@@ -72,11 +74,45 @@ async function runBaw(args) {
   return parsed;
 }
 
+function parseSkillVersion(markdown) {
+  // The official SKILL.md frontmatter carries exactly one version field
+  // (metadata.version). Accept only an unambiguous strict x.y.z value.
+  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(String(markdown ?? ""));
+  if (!frontmatter) return null;
+  const versions = new Set();
+  for (const line of frontmatter[1].split(/\r?\n/)) {
+    const match = /^\s*version\s*:\s*"?(\d+\.\d+\.\d+)"?\s*$/.exec(line);
+    if (match) versions.add(match[1]);
+  }
+  return versions.size === 1 ? [...versions][0] : null;
+}
+
+async function readInstalledSkillVersion() {
+  // Per the official preflight instructions, skill-check must be told the
+  // version of the skill that is actually installed (its SKILL.md
+  // metadata.version). A hard-coded version would reject every command as
+  // soon as the official skill advances past the pin, so read it at runtime
+  // from the installed SKILL.md and fail closed if it cannot be determined.
+  const candidates = [];
+  if (process.env.PHOVEUS_BAW_SKILL_MD) candidates.push(process.env.PHOVEUS_BAW_SKILL_MD);
+  for (const base of [os.homedir(), process.cwd()]) {
+    candidates.push(path.join(base, ".claude", "skills", "binance-agentic-wallet", "SKILL.md"));
+    candidates.push(path.join(base, ".agents", "skills", "binance-agentic-wallet", "SKILL.md"));
+  }
+  for (const candidate of candidates) {
+    let markdown;
+    try { markdown = await readFile(candidate, "utf8"); } catch { continue; }
+    const version = parseSkillVersion(markdown);
+    if (version) return version;
+  }
+  throw new Error("Could not read the installed binance-agentic-wallet skill version from its SKILL.md. Install the official skill, or set PHOVEUS_BAW_SKILL_MD to its SKILL.md path.");
+}
+
 async function walletPreflight() {
-  // Versions verified against the official Skills Hub metadata at implementation time.
+  const installedSkillVersion = await readInstalledSkillVersion();
   const skill = await runBaw([
     "skill-check", "--skill-name", "binance-agentic-wallet",
-    "--current-version", "1.13.0", "--json",
+    "--current-version", installedSkillVersion, "--json",
   ]);
   if (skill.success !== true || skill.data?.needUpdateSkill !== false) {
     throw new Error("BAW skill version is outdated or unknown. Update and re-review the official skill before proceeding.");
@@ -181,39 +217,6 @@ async function catalog(type) {
   }, null, 2));
 }
 
-async function openOwnedLock() {
-  const handle = await open(LOCK_PATH, "wx", 0o600);
-  await handle.writeFile(JSON.stringify({ pid: process.pid, startedAt: Date.now() }));
-  return handle;
-}
-
-async function acquireLock() {
-  try {
-    return await openOwnedLock();
-  } catch (error) {
-    if (error?.code !== "EEXIST") throw error;
-    // Recover a stale lock only if its recorded process is definitely gone.
-    let owner;
-    try { owner = JSON.parse(await readFile(LOCK_PATH, "utf8")); } catch {}
-    const pid = Number(owner?.pid);
-    let stale = Number.isSafeInteger(pid) && pid > 0;
-    if (stale) {
-      try { process.kill(pid, 0); stale = false; } catch (probeError) {
-        stale = probeError?.code === "ESRCH";
-      }
-    }
-    if (!stale) throw new Error("Another Phoveus execution session is active. Do not start a second transaction.");
-    try { await unlink(LOCK_PATH); } catch (unlinkError) {
-      if (unlinkError?.code !== "ENOENT") throw new Error("Could not safely recover the stale local lock.");
-    }
-    try {
-      return await openOwnedLock();
-    } catch {
-      throw new Error("Another Phoveus execution session acquired the lock. Stop here.");
-    }
-  }
-}
-
 async function executeAction(action, rawFlags) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
     throw new Error("Live execution requires an interactive terminal so explicit confirmation can be obtained.");
@@ -228,7 +231,7 @@ async function executeAction(action, rawFlags) {
     }
   }
 
-  const lock = await acquireLock();
+  const lock = await acquireLocalLock(LOCK_PATH);
   try {
     await walletPreflight();
     const chainId = await readBscChainId();
@@ -278,8 +281,7 @@ async function executeAction(action, rawFlags) {
       console.log("Not confirmed as successful. Do not retry automatically; reconcile the transaction hash and wallet state first.");
     }
   } finally {
-    await lock.close().catch(() => {});
-    await unlink(LOCK_PATH).catch(() => {});
+    await releaseLocalLock(lock, LOCK_PATH);
   }
 }
 

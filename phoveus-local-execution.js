@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { link, open, readFile, rename, unlink } from "node:fs/promises";
 
 const CHAIN_ID = "56";
 const TTL_MS = 60_000;
@@ -331,6 +332,13 @@ export function createLocalExecutionGate({
         return { ok: false, state: "PREFLIGHT_FAILED_NO_EXECUTION", retryAllowed: false };
       }
 
+      // The awaited revalidation above can outlast the preview TTL (e.g. a
+      // confirmation typed just before expiry). Recheck immediately before
+      // the transaction command so an expired preview is never executed.
+      if (now() >= p.expiresAt) {
+        return { ok: false, state: "PREVIEW_EXPIRED_NO_EXECUTION", retryAllowed: false };
+      }
+
       let result;
       try {
         result = await runner(commandArgs(p.intent, "execute"));
@@ -380,6 +388,89 @@ export function createLocalExecutionGate({
         : { ok: false, state: "SUBMITTED_PENDING_RECEIPT", txHash, retryAllowed: false };
     },
   };
+}
+
+async function openOwnedLock(lockPath) {
+  const token = crypto.randomUUID();
+  const handle = await open(lockPath, "wx", 0o600);
+  try {
+    await handle.writeFile(JSON.stringify({ pid: process.pid, startedAt: Date.now(), token }));
+  } catch (error) {
+    await handle.close().catch(() => {});
+    await unlink(lockPath).catch(() => {});
+    throw error;
+  }
+  return { handle, token };
+}
+
+function pidIsAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // Only ESRCH proves the owner is gone; any other probe result (EPERM,
+    // permissions, platform quirks) is treated as alive so we fail closed.
+    return error?.code !== "ESRCH";
+  }
+}
+
+/**
+ * Single-session file lock for the local execution CLI. Stale-lock recovery
+ * is atomic: the file that was judged stale is claimed with rename() (only
+ * one contender can move it) and its contents must still match byte-for-byte
+ * before it is discarded, so a lock created by a competing process in the
+ * meantime is never deleted — it is linked back and the caller stops.
+ */
+export async function acquireLocalLock(lockPath) {
+  try {
+    return await openOwnedLock(lockPath);
+  } catch (error) {
+    if (error?.code !== "EEXIST") throw error;
+  }
+  // Recover a stale lock only if its recorded process is definitely gone.
+  let raw;
+  try {
+    raw = await readFile(lockPath, "utf8");
+  } catch {
+    throw new Error("Could not inspect the existing local lock. Stop here.");
+  }
+  let owner;
+  try { owner = JSON.parse(raw); } catch {}
+  const pid = Number(owner?.pid);
+  const stale = Number.isSafeInteger(pid) && pid > 0 && !pidIsAlive(pid);
+  if (!stale) throw new Error("Another Phoveus execution session is active. Do not start a second transaction.");
+  const claimPath = lockPath + ".claim-" + process.pid + "-" + crypto.randomUUID();
+  try {
+    await rename(lockPath, claimPath);
+  } catch {
+    throw new Error("Another Phoveus execution session recovered the lock first. Stop here.");
+  }
+  let claimedRaw = null;
+  try { claimedRaw = await readFile(claimPath, "utf8"); } catch {}
+  if (claimedRaw !== raw) {
+    // We claimed a different, live lock — not the stale file we inspected.
+    // Put it back without clobbering any newer lock, then fail closed.
+    try { await link(claimPath, lockPath); } catch {}
+    await unlink(claimPath).catch(() => {});
+    throw new Error("Another Phoveus execution session is active. Do not start a second transaction.");
+  }
+  await unlink(claimPath).catch(() => {});
+  try {
+    return await openOwnedLock(lockPath);
+  } catch {
+    throw new Error("Another Phoveus execution session acquired the lock. Stop here.");
+  }
+}
+
+export async function releaseLocalLock(lock, lockPath) {
+  if (!lock) return;
+  await lock.handle.close().catch(() => {});
+  // Remove the lock file only if it still carries our ownership token; if a
+  // competing recovery replaced it, that file belongs to the other session.
+  try {
+    const current = JSON.parse(await readFile(lockPath, "utf8"));
+    if (current?.token === lock.token) await unlink(lockPath);
+  } catch {}
 }
 
 async function rpcCall(method, params = [], {

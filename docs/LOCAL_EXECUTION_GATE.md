@@ -26,7 +26,7 @@ Check current PancakeSwap LP products:
 
     node phoveus-local-execution-cli.js catalog lp
 
-These commands check the official skill version (currently 1.13.0), require BAW CLI 1.11.0 or newer as reported by the official cli-check command, verify 'baw wallet status', and then run 'baw defi investment-list' with BNB Chain ID 56. If the installed skill/CLI version is outdated or its version schema cannot be verified, the command stops. Re-check the official Skills Hub metadata before using this code after a skill update. If the wallet is not CONNECTED, or BAW returns an unexpected JSON schema, the flow stops. Choose an investment ID from the live result; do not copy an ID from old logs or a previous session without re-checking it.
+These commands read the installed skill's own version from its SKILL.md metadata and pass it to the official skill-check command (no skill version is pinned in code, so the check stays correct as the official skill advances), require BAW CLI 1.11.0 or newer as reported by the official cli-check command, verify 'baw wallet status', and then run 'baw defi investment-list' with BNB Chain ID 56. If the installed skill version cannot be read, or the installed skill/CLI version is outdated, the command stops. If the wallet is not CONNECTED, or BAW returns an unexpected JSON schema, the flow stops. Choose an investment ID from the live result; do not copy an ID from old logs or a previous session without re-checking it.
 
 ## Local action commands
 
