@@ -198,7 +198,7 @@ footer{
     
     .trace-timestamp{font-size:10px;opacity:.45;margin-top:8px}.trace-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}.trace-card{padding:9px;border:1px solid rgba(255,255,255,.08);border-radius:8px}.trace-card b{display:block;font-size:10px;opacity:.55;text-transform:uppercase;margin-bottom:4px}.trace-card span{font-size:12px}.execution-pill{display:inline-block;margin-top:8px;padding:5px 8px;border-radius:999px;font-size:10px;letter-spacing:.06em;border:1px solid rgba(255,255,255,.1)}
 .balance-card{margin:0 auto 1.4rem;max-width:1180px;padding:0 2rem}.balance-grid{display:grid;gap:.55rem}.balance-item{display:flex;justify-content:space-between;gap:1rem;padding:.7rem .8rem;border:1px solid var(--border);border-radius:8px;background:var(--surface-2)}.balance-token{font-weight:600;font-size:.8rem}.balance-amount{font-family:'JetBrains Mono';font-size:.78rem}.balance-muted{font-size:.7rem;color:var(--text-dim)}
-.tx-panel{margin:0 auto 1.4rem;max-width:1180px;padding:0 2rem}.tx-grid{display:grid;grid-template-columns:1fr 1fr;gap:.75rem}.tx-field{display:flex;flex-direction:column;gap:.35rem}.tx-field.full{grid-column:1/-1}.tx-field label{font-size:.68rem;color:var(--text-dim);font-family:'JetBrains Mono';text-transform:uppercase}.tx-field input,.tx-field textarea{width:100%;background:#070A0F;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:.7rem;font-family:'JetBrains Mono';font-size:.75rem}.tx-field textarea{min-height:92px;resize:vertical}.tx-review{margin-top:.8rem;padding:.8rem;border:1px solid var(--border);border-radius:9px;background:var(--surface-2);font-family:'JetBrains Mono';font-size:.72rem;line-height:1.55}.tx-actions{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;margin-top:.8rem}.tx-check{display:flex;align-items:center;gap:.45rem;font-size:.72rem;color:var(--text-dim)}.tx-check input{accent-color:var(--yellow)}.tx-result{font-family:'JetBrains Mono';font-size:.72rem;color:var(--text-dim);margin-top:.7rem;word-break:break-word}.tx-result.ok{color:var(--green)}.tx-result.err{color:var(--red)}@media(max-width:700px){.tx-grid{grid-template-columns:1fr}.tx-field.full{grid-column:auto}}
+.tx-panel{margin:0 auto 1.4rem;max-width:1180px;padding:0 2rem}.tx-grid{display:grid;grid-template-columns:1fr 1fr;gap:.75rem}.tx-field{display:flex;flex-direction:column;gap:.35rem}.tx-field.full{grid-column:1/-1}.tx-field label{font-size:.68rem;color:var(--text-dim);font-family:'JetBrains Mono';text-transform:uppercase}.tx-field input,.tx-field textarea,.tx-field select{width:100%;background:#070A0F;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:.7rem;font-family:'JetBrains Mono';font-size:.75rem}.tx-field textarea{min-height:92px;resize:vertical}.tx-review{margin-top:.8rem;padding:.8rem;border:1px solid var(--border);border-radius:9px;background:var(--surface-2);font-family:'JetBrains Mono';font-size:.72rem;line-height:1.55}.tx-actions{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;margin-top:.8rem}.tx-check{display:flex;align-items:center;gap:.45rem;font-size:.72rem;color:var(--text-dim)}.tx-check input{accent-color:var(--yellow)}.tx-result{font-family:'JetBrains Mono';font-size:.72rem;color:var(--text-dim);margin-top:.7rem;word-break:break-word}.tx-result.ok{color:var(--green)}.tx-result.err{color:var(--red)}@media(max-width:700px){.tx-grid{grid-template-columns:1fr}.tx-field.full{grid-column:auto}}
 </style>
 </head>
 <body>
@@ -222,7 +222,7 @@ footer{
     <div class="panel-title">Binance Agentic Wallet <span class="tag">RUNTIME VERIFIED · WEB EXECUTION DISABLED</span></div>
     <span class="rwa-source fallback" id="agenticWalletState">SUPPORTED AGENT VERIFIED</span>
   </div>
-  <div class="arch">Agentic Wallet runtime is verified in the supported Binance agent environment. This public Phoveus page does not own or embed that wallet session. Wallet actions and state-changing execution remain disabled here.</div>
+  <div class="arch">Agentic Wallet runtime is verified in the supported Binance agent environment. This public Phoveus page does not own or embed that wallet session. Wallet actions and state-changing execution remain disabled here. The local Termux DeFi Desk below can read the local BAW CLI session and request previews only; it cannot sign or broadcast transactions.</div>
   <div class="wallet-row"><span class="wallet-label">Intended runtime</span><span class="wallet-val">External Binance Agentic Wallet Skill</span></div>
   <div class="wallet-row"><span class="wallet-label">Connection status</span><span class="wallet-val">Not connected or verified</span></div>
   <div class="wallet-row"><span class="wallet-label">Execution status</span><span class="wallet-val">Disabled in Phoveus</span></div>
@@ -338,6 +338,84 @@ footer{
 </div>
 
 <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">Venus USDT Earn <span class="tag">READ-ONLY</span></div>
+        <span class="rwa-source fallback" id="venusEarnSource">Checking…</span>
+      </div>
+      <div id="venusEarnPanel" class="market-clock">
+        <div class="empty-note">Reading Venus USDT supply market…</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">PancakeSwap BNB Chain Pools <span class="tag">READ-ONLY</span></div>
+        <span class="rwa-source fallback" id="pancakeSource">Checking…</span>
+      </div>
+      <div id="pancakePanel" class="market-clock">
+        <div class="empty-note">Reading PancakeSwap indexed pool analytics…</div>
+      </div>
+    </div>
+
+    <div class="panel" id="defiActionDesk">
+      <div class="panel-head">
+        <div class="panel-title">Agentic Wallet DeFi Desk <span class="tag">LOCAL BAW · PREVIEW ONLY</span></div>
+        <span class="rwa-source fallback" id="bawBridgeStatus">LOCAL BRIDGE OFF</span>
+      </div>
+      <p class="arch">Reads the connected BAW wallet balance and asks the local BAW CLI for a Venus or PancakeSwap transaction preview. This panel never sends a transaction. It works only on the local Termux backend when the local bridge is explicitly enabled; Vercel stays locked.</p>
+      <div class="tx-grid">
+        <div class="tx-field">
+          <label for="bawVenue">Protocol / product</label>
+          <select id="bawVenue">
+            <option value="venus-usdt">Venus · USDT Earn</option>
+            <option value="pancakeswap-infinity-cake-usdt">PancakeSwap Infinity · CAKE/USDT</option>
+          </select>
+        </div>
+        <div class="tx-field">
+          <label for="bawAction">Action preview</label>
+          <select id="bawAction">
+            <option value="deposit">Venus · Supply / Deposit</option>
+            <option value="redeem">Venus · Redeem / Withdraw</option>
+            <option value="lp-add">PancakeSwap · Add LP</option>
+            <option value="lp-remove">PancakeSwap · Remove LP</option>
+          </select>
+        </div>
+        <div class="tx-field">
+          <label for="bawAmount">Amount (USDT)</label>
+          <input id="bawAmount" value="0.1" inputmode="decimal" autocomplete="off">
+        </div>
+        <div class="tx-field">
+          <label for="bawRatio">Ratio for redeem/remove</label>
+          <input id="bawRatio" placeholder="1 = 100%" inputmode="decimal" autocomplete="off">
+        </div>
+        <div class="tx-field">
+          <label for="bawNftId">LP NFT ID (remove only)</label>
+          <input id="bawNftId" placeholder="Required for LP remove" inputmode="numeric" autocomplete="off">
+        </div>
+        <div class="tx-field">
+          <label for="bawPriceRange">LP price range (%)</label>
+          <input id="bawPriceRange" value="10" inputmode="numeric" autocomplete="off">
+        </div>
+        <div class="tx-field">
+          <label for="bawSlippage">LP slippage</label>
+          <select id="bawSlippage">
+            <option value="auto">Auto</option>
+            <option value="50">0.50% (50 bps)</option>
+            <option value="100">1.00% (100 bps)</option>
+            <option value="300">3.00% (300 bps)</option>
+          </select>
+        </div>
+      </div>
+      <div class="tx-actions">
+        <button class="wallet-btn" id="bawWalletRefresh" type="button">Check Agentic Wallet</button>
+        <button class="run-btn" id="bawPreviewBtn" type="button">Prepare DeFi Preview</button>
+      </div>
+      <div class="tx-result" id="bawWalletResult" aria-live="polite">Wallet balance has not been checked.</div>
+      <pre class="tx-review" id="bawPreviewResult" aria-live="polite">No preview requested. Choose a protocol and action, then prepare a preview.</pre>
+      <div class="clock-lock">Preview only: no deposit, redeem, LP add/remove, approval, signature, or transaction broadcast is available from this panel. Any later transaction must use the supported Agentic Wallet/TermiX approval flow.</div>
+    </div>
+
+    <div class="panel">
       <div class="panel-head">
         <div class="panel-title">Binance MCP — discovery scaffold</div>
       </div>
@@ -986,6 +1064,8 @@ document.getElementById('rwaList')?.addEventListener('click', (event) => {
   fetchMarketClock();
   fetchAgentDecision();
   fetchYield();
+  fetchVenusEarn();
+  fetchPancakePools();
 fetchVenus();
 });
 
@@ -1066,6 +1146,144 @@ async function fetchYield(){
   }
 }
 
+function renderVenusEarn(data){
+  const el = document.getElementById("venusEarnPanel");
+  const badge = document.getElementById("venusEarnSource");
+  if(!el) return;
+  if(!data?.ok || !data?.market){
+    if(badge){ badge.textContent = "UNAVAILABLE"; badge.className = "rwa-source fallback"; }
+    el.innerHTML = '<div class="empty-note">Venus USDT market data unavailable. Execution remains locked.</div>';
+    return;
+  }
+  const market = data.market;
+  const apy = Number.isFinite(Number(market.supplyApy))
+    ? Number(market.supplyApy)
+    : (Number.isFinite(Number(market.supplyApyDecimal)) ? Number(market.supplyApyDecimal) * 100 : null);
+  if(badge){ badge.textContent = market.isListed ? "INDEXED DATA" : "CHECK LISTING"; badge.className = "rwa-source fallback"; }
+  el.innerHTML = '<div class="clock-grid">'
+    + '<div class="clock-metric"><div class="clock-label">USDT supply APY</div><div class="clock-value">' + (apy === null ? "—" : apy.toFixed(2) + "%") + '</div></div>'
+    + '<div class="clock-metric"><div class="clock-label">Market</div><div class="clock-value">' + escapeHtml(market.symbol || "vUSDT") + '</div></div>'
+    + '<div class="clock-metric"><div class="clock-label">Listed</div><div class="clock-value">' + (market.isListed ? "YES" : "UNVERIFIED") + '</div></div>'
+    + '<div class="clock-metric"><div class="clock-label">Network</div><div class="clock-value">BNB Chain 56</div></div>'
+    + '</div><div class="clock-lock">Venus indexed data only; APY can change. No wallet balance, allowance, transaction simulation, signing, or deposit is performed. Execution remains locked.</div>';
+}
+async function fetchVenusEarn(){
+  try {
+    const res = await fetch("/api/venus/usdt-earn");
+    const data = await res.json();
+    renderVenusEarn(data);
+  } catch {
+    const el = document.getElementById("venusEarnPanel");
+    const badge = document.getElementById("venusEarnSource");
+    if(badge){ badge.textContent = "UNAVAILABLE"; badge.className = "rwa-source fallback"; }
+    if(el) el.innerHTML = '<div class="empty-note">Venus USDT market data unavailable. Execution remains locked.</div>';
+  }
+}
+
+function formatUsdCompact(value){
+  const n = Number(value);
+  if(!Number.isFinite(n)) return "—";
+  return "$" + n.toLocaleString("en-US", {maximumFractionDigits: 0, notation: "compact"});
+}
+function renderPancakePools(data){
+  const el = document.getElementById("pancakePanel");
+  const badge = document.getElementById("pancakeSource");
+  if(!el) return;
+  if(!data?.ok || !Array.isArray(data.pools) || !data.pools.length){
+    if(badge){ badge.textContent = "UNAVAILABLE"; badge.className = "rwa-source fallback"; }
+    el.innerHTML = '<div class="empty-note">PancakeSwap pool data unavailable. No APR or liquidity is invented.</div>';
+    return;
+  }
+  if(badge){ badge.textContent = "INDEXED · BSC 56"; badge.className = "rwa-source fallback"; }
+  const rows = data.pools.slice(0, 10).map(pool => {
+    const apr = Number.isFinite(Number(pool.apr24h)) ? Number(pool.apr24h).toFixed(2) + "%" : "—";
+    const tvl = formatUsdCompact(pool.tvlUsd);
+    const volume = formatUsdCompact(pool.volume24hUsd);
+    return '<div class="rwa-item"><div><div class="rwa-name">' + escapeHtml(pool.name || "Pool pair unavailable") + '</div><div class="rwa-meta">' + escapeHtml(pool.protocol || "PancakeSwap pool") + ' · TVL ' + tvl + ' · 24h volume ' + volume + '</div></div><div style="text-align:right;min-width:64px"><div class="clock-label">APR (API)</div><div class="clock-value">' + apr + '</div></div></div>';
+  }).join("");
+  el.innerHTML = '<div class="rwa-list">' + rows + '</div>'
+    + '<div class="clock-lock">Public indexed analytics only. APR may be missing or delayed and is not a guaranteed APY. No wallet balance, token audit, swap quote, slippage check, simulation, approval, or transaction is performed.</div>'
+    + '<div class="clock-refresh">Source: PancakeSwap Explorer API · Updated ' + escapeHtml(data.fetchedAt ? new Date(data.fetchedAt).toLocaleTimeString() : "unknown") + '</div>'
+    + '<p class="rwa-note"><a href="https://pancakeswap.finance/liquidity/pools?chain=bsc" target="_blank" rel="noopener noreferrer">Open PancakeSwap pools (review manually)</a></p>';
+}
+async function fetchPancakePools(){
+  try {
+    const res = await fetch("/api/pancakeswap/bsc-pools");
+    const data = await res.json();
+    renderPancakePools(data);
+  } catch {
+    const el = document.getElementById("pancakePanel");
+    const badge = document.getElementById("pancakeSource");
+    if(badge){ badge.textContent = "UNAVAILABLE"; badge.className = "rwa-source fallback"; }
+    if(el) el.innerHTML = '<div class="empty-note">PancakeSwap pool data unavailable. Execution remains locked.</div>';
+  }
+}
+
+function syncBawActions(){
+  const venue=document.getElementById("bawVenue")?.value||"venus-usdt";
+  const action=document.getElementById("bawAction");
+  if(!action) return;
+  const options=venue==="venus-usdt"
+    ? [["deposit","Supply / Deposit"],["redeem","Redeem / Withdraw"]]
+    : [["lp-add","Add Liquidity"],["lp-remove","Remove Liquidity"]];
+  const previous=action.value;
+  action.innerHTML=options.map(([value,label])=>'<option value="'+value+'">'+label+'</option>').join("");
+  action.value=options.some(([value])=>value===previous)?previous:options[0][0];
+  const ratio=document.getElementById("bawRatio");
+  const nft=document.getElementById("bawNftId");
+  const price=document.getElementById("bawPriceRange");
+  const slippage=document.getElementById("bawSlippage");
+  const lp=venue!=="venus-usdt";
+  if(ratio) ratio.placeholder=lp?"1 = 100% of this LP position":"Optional ratio if amount is empty";
+  if(nft) nft.disabled=!lp||action.value!=="lp-remove";
+  if(price) price.disabled=!lp||action.value!=="lp-add";
+  if(slippage) slippage.disabled=!lp;
+}
+async function checkLocalBawWallet(){
+  const status=document.getElementById("bawBridgeStatus");
+  const result=document.getElementById("bawWalletResult");
+  const button=document.getElementById("bawWalletRefresh");
+  if(button) button.disabled=true;
+  if(status) status.textContent="CHECKING LOCAL BAW…";
+  if(result) result.textContent="Reading wallet status and BNB Chain balances…";
+  try{
+    const res=await fetch("/api/defi/baw/status",{headers:{accept:"application/json"}});
+    const data=await res.json().catch(()=>null);
+    if(!res.ok||!data?.available) throw new Error(data?.note||data?.error||"Local BAW bridge is disabled.");
+    if(status) status.textContent=data.status==="CONNECTED"?"BAW CONNECTED · BSC 56":"BAW "+String(data.status||"UNKNOWN");
+    const rows=Array.isArray(data.balances)?data.balances:[];
+    const summary=rows.length?rows.map(row=>String(row.symbol||"TOKEN")+"  "+String(row.balance||"0")+"  ·  $"+String(row.value||"—")).join("\n"):"No non-zero BNB Chain balances reported.";
+    if(result) result.textContent="Source: local BAW CLI\nStatus: "+String(data.status||"UNKNOWN")+"\n"+summary+"\n\nRead-only. No transaction sent.";
+  }catch(error){
+    if(status) status.textContent="LOCAL BRIDGE OFF";
+    if(result) result.textContent=String(error?.message||"Unable to read local BAW wallet.")+"\n\nOpen Phoveus on localhost in Termux and enable PHOVEUS_BAW_PREVIEW_ENABLED=true. Production stays locked.";
+  }finally{if(button) button.disabled=false;}
+}
+
+async function prepareLocalBawPreview(){
+  const button=document.getElementById("bawPreviewBtn");
+  const result=document.getElementById("bawPreviewResult");
+  if(button) button.disabled=true;
+  if(result) result.textContent="Requesting preview from local BAW CLI…";
+  const payload={
+    venue:document.getElementById("bawVenue")?.value||"",
+    action:document.getElementById("bawAction")?.value||"",
+    amount:document.getElementById("bawAmount")?.value?.trim()||"",
+    ratio:document.getElementById("bawRatio")?.value?.trim()||"",
+    nftId:document.getElementById("bawNftId")?.value?.trim()||"",
+    priceRange:document.getElementById("bawPriceRange")?.value?.trim()||"",
+    slippageBps:document.getElementById("bawSlippage")?.value||"auto"
+  };
+  try{
+    const res=await fetch("/api/defi/baw/preview",{method:"POST",headers:{"content-type":"application/json",accept:"application/json"},body:JSON.stringify(payload)});
+    const data=await res.json().catch(()=>null);
+    if(result) result.textContent=JSON.stringify(data||{error:"No JSON response"},null,2);
+    const status=document.getElementById("bawBridgeStatus");
+    if(status&&data?.available) status.textContent=data.ok?"PREVIEW READY · NOT SENT":"PREVIEW BLOCKED · NOT SENT";
+  }catch(error){
+    if(result) result.textContent=String(error?.message||"Preview request failed.")+"\nNo transaction was sent.";
+  }finally{if(button) button.disabled=false;}
+}
 
 function venusApy(value) {
   if (value === null || value === undefined || value === "") return "—";
@@ -1187,9 +1405,18 @@ renderMarketMemory();
 renderCalls();
 resumePendingResolutions();
 fetchMarket();
+document.getElementById("bawVenue")?.addEventListener("change",syncBawActions);
+document.getElementById("bawAction")?.addEventListener("change",syncBawActions);
+syncBawActions();
+document.getElementById("bawWalletRefresh")?.addEventListener("click",checkLocalBawWallet);
+document.getElementById("bawPreviewBtn")?.addEventListener("click",prepareLocalBawPreview);
+
 fetchRwaCatalog();
 fetchMarketClock();
 fetchYield();
+fetchVenus();
+fetchVenusEarn();
+fetchPancakePools();
 fetchAgentDecision();
 fetchAgentCapabilities();
 refreshAgentOsStatus();
