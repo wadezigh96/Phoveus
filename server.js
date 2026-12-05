@@ -22,6 +22,7 @@
 import "dotenv/config";
 import crypto from "node:crypto";
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import express from "express";
 import cors from "cors";
 import Anthropic from "@anthropic-ai/sdk";
@@ -37,11 +38,17 @@ import {
   clearAgentOsSession,
 } from "./agent-os-oauth.js";
 import { PHOVEUS_PIPELINE, runPhoveusPipeline } from "./phoveus-pipeline.js";
-import { compareRwaBnbYield, readUnderlyingYield, readBnbFlexibleApr } from "./phoveus-yield.js";
+import { compareRwaBnbYield, readUnderlyingYield, readBnbFlexibleApy } from "./phoveus-yield.js";
 import { readVenusBnbMarket } from "./phoveus-venus.js";
+import { assessVenusDeposit, VENUS_AGENT_CONFIG } from "./integrations/venus/agent-executor.js";
 import { readVenusUsdtEarn } from "./phoveus-venus-earn.js";
 import { readPancakeSwapBscPools } from "./phoveus-pancakeswap.js";
 import { isLocalBawBridgeEnabled, readLocalBawWallet, previewLocalBawDefi } from "./phoveus-baw-local.js";
+import { analyzeYieldForTermix } from "./integrations/termix/yield-agent.js";
+import { getCmcQuote } from "./integrations/cmc/market-data.js";
+import { readBinanceRwaMarketData } from "./integrations/binance-rwa/market-data.js";
+import { readBscRwaToken } from "./integrations/rwa-bsc/token-reader.js";
+import { runDefiTask, getDefiTaskStatus } from "./integrations/defi/task-router.js";
 
 const {
   PORT = 8787,
@@ -56,6 +63,9 @@ const {
 
 const app = express();
 const APP_HTML = path.join(process.cwd(), "phoveus-agent-os.html");
+const AGENT_REGISTRATION = JSON.parse(
+  readFileSync(new URL("./.well-known/agent-registration.json", import.meta.url), "utf8")
+);
 app.use(express.json({ limit: "64kb" }));
 app.use(
   cors({
@@ -96,6 +106,12 @@ app.get("/api/market", simpleRateLimit(30), async (_req, res) => {
       signal: AbortSignal.timeout(8000),
     });
     const payload = await response.json().catch(() => null);
+    console.error("[/api/market] Binance diagnostic:", {
+      status: response.status,
+      contentType: response.headers.get("content-type"),
+      isArray: Array.isArray(payload),
+      length: Array.isArray(payload) ? payload.length : null,
+    });
     if (!response.ok || !Array.isArray(payload)) {
       throw new Error("Binance public market data unavailable.");
     }
@@ -254,7 +270,7 @@ app.get("/api/agent/capabilities", (req, res) => {
     { id: "pancakeswap-bsc-pool-analytics", name: "PancakeSwap BNB Chain Pool Analytics", role: "Reads indexed BSC V2, V3, StableSwap, and Infinity pool TVL, 24h volume, and source-reported APR. Informational only; no token audit, swap quote, approval, signing, or swap execution." },
     { id: "venus-usdt-earn-market", name: "Venus USDT Earn Market", role: "Reads the exact BNB Chain USDT supply market and source-reported APY. Informational only; no deposit, redemption, or wallet action." },
     ...PHOVEUS_SKILLS,
-    { id: "binance-agentic-wallet", name: "Agentic Wallet", role: "Provides a controlled wallet-action adapter behind Phoveus risk and approval gates; currently unverified and disabled in this web app." },
+    { id: "binance-agentic-wallet", name: "Agentic Wallet", role: "Provides a controlled wallet-action adapter behind Phoveus risk and approval gates." },
   ];
   res.json({
     ok: true,
@@ -1139,17 +1155,306 @@ app.get("/api/rwa/intelligence", simpleRateLimit(20), async (req, res) => {
 
 
 async function fetchBnbFlexibleYield() {
-  const url = "https://www.binance.com/bapi/earn/v1/friendly/lending/daily/product/list?asset=BNB";
+  const url = "https://www.binance.com/bapi/earn/v1/friendly/finance-earn/simple/product/simpleEarnProducts?asset=BNB";
   const response = await fetch(url, {
     headers: { accept: "application/json" },
     signal: AbortSignal.timeout(8000),
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok || !payload) {
-    throw new Error("BNB flexible yield is unavailable.");
+    throw new Error("BNB Simple Earn flexible APY is unavailable.");
   }
-  return readBnbFlexibleApr(payload);
+  return readBnbFlexibleApy(payload);
 }
+
+
+// TermiX yield analysis adapter. Read-only; no transaction path.
+// CoinMarketCap quote proxy. API key remains server-side.
+app.get("/api/cmc/quote", simpleRateLimit(20), async (req, res) => {
+  try {
+    const result = await getCmcQuote({
+      symbol: req.query.symbol || "NVDAB",
+    });
+    return res.json(result);
+  } catch (err) {
+    const missingKey = err.message === "CMC_API_KEY is not configured";
+    return res.status(missingKey ? 503 : 502).json({
+      ok: false,
+      provider: "coinmarketcap",
+      error: missingKey
+        ? "CMC API key is not configured on this server."
+        : "CMC quote is currently unavailable.",
+      executionLocked: true,
+      orderForwarded: false,
+    });
+  }
+});
+
+async function termixYieldHandler(req, res) {
+  const symbol = String(req.query.symbol || "NVDA").trim().toUpperCase();
+  const platformId = String(req.query.platformId || "bstock").trim();
+
+  if (!/^[A-Z0-9._-]{1,20}$/.test(symbol) ||
+      !["ondo", "bstock"].includes(platformId)) {
+    return res.status(400).json({
+      ok: false,
+      error: "symbol and platformId must identify a tokenized stock.",
+    });
+  }
+
+  let profile = null;
+  let asset = { symbol, platformId, chainId: "56" };
+  let rwaSource = "unavailable";
+  let bnbPayload = null;
+  let bnbSource = "unavailable";
+
+  if (platformId === "bstock" && symbol === "NVDA") {
+    try {
+      const liveRwa = await readBinanceRwaMarketData({ symbol: "NVDAB" });
+      profile = {
+        dividendYield: liveRwa.underlyingStock.dividendYieldPct,
+      };
+      asset = {
+        symbol: liveRwa.symbol,
+        ticker: liveRwa.ticker,
+        platformId,
+        chainId: "56",
+        tokenContractAddress: liveRwa.contractAddress,
+        tokenPriceUsd: liveRwa.tokenPriceUsd,
+      };
+      rwaSource = liveRwa.underlyingStock.dividendYieldPct === null
+        ? "binance-missing-yield"
+        : "binance-public-rwa-dynamic";
+    } catch {
+      profile = null;
+      rwaSource = "unavailable";
+    }
+  } else {
+  try {
+    const search = await binanceWeb3Request(
+      "/api/v1/dex/market/rwa/search",
+      { keyword: symbol, platformId }
+    );
+    const ticker = Array.isArray(search?.data)
+      ? search.data.find(
+          (item) => String(item?.ticker || "").toUpperCase() === symbol
+        )
+      : null;
+    const found = ticker?.assets?.find(
+      (item) => String(item?.binanceChainId) === "56"
+    );
+
+    if (found?.tokenContractAddress) {
+      asset = {
+        symbol: ticker.ticker || symbol,
+        name: ticker.companyName || null,
+        platformId: found.platformId || platformId,
+        chainId: "56",
+        tokenContractAddress: found.tokenContractAddress,
+      };
+      profile = await binanceWeb3Request(
+        "/api/v1/dex/market/rwa/underlying-profile",
+        {
+          binanceChainId: "56",
+          tokenContractAddress: found.tokenContractAddress,
+        }
+      );
+      rwaSource = readUnderlyingYield(profile).dividendYieldPct === null
+        ? "binance-missing-yield"
+        : "binance-web3";
+    } else {
+      rwaSource = "unavailable";
+    }
+  } catch (err) {
+    rwaSource = isBinanceRestrictedError(err) ? "restricted" : "unavailable";
+  }
+
+  }
+
+  try {
+    const response = await fetch(
+      "https://www.binance.com/bapi/earn/v1/friendly/finance-earn/simple/product/simpleEarnProducts?asset=BNB",
+      {
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(8000),
+      }
+    );
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload) {
+      throw new Error("BNB Simple Earn flexible APY unavailable");
+    }
+    bnbPayload = payload;
+    bnbSource = readBnbFlexibleApy(payload).apyPct === null
+      ? "binance-missing-apy"
+      : "binance-simple-earn-flexible-apy";
+  } catch {
+    bnbSource = "unavailable";
+  }
+
+  const report = analyzeYieldForTermix({
+    underlyingProfile: profile,
+    bnbFlexiblePayload: bnbPayload,
+  });
+
+  return res.json({
+    ok: true,
+    utility: "termix-yield-analysis",
+    ...report,
+    asset,
+    sources: { rwa: rwaSource, bnb: bnbSource },
+    executionLocked: true,
+    orderForwarded: false,
+  });
+}
+app.get("/api/termix/yield", simpleRateLimit(20), termixYieldHandler);
+
+const A2A_CARD = {
+  name: "Phoveus",
+  description: "Phoveus provides read-only DeFi analytics through Venus and PancakeSwap, CoinMarketCap reference data, and TermiX tokenized-stock yield analysis. It reports source-specific values and keeps all wallet transactions locked.",
+  url: "https://phoveus.vercel.app/api/a2a",
+  protocolVersion: "0.3.0",
+  version: "1.0.0",
+  preferredTransport: "JSONRPC",
+  capabilities: { streaming: false, pushNotifications: false },
+  defaultInputModes: ["text"],
+  defaultOutputModes: ["application/json"],
+  skills: [{
+    id: "defi-task-routing",
+    name: "DeFi task routing",
+    description: "Routes Venus deposit and PancakeSwap staking/liquidity analysis requests through existing protocol adapters, enriched with CoinMarketCap reference quotes. Read-only/preflight only; transaction execution remains locked.",
+    tags: ["defi", "venus", "pancakeswap", "coinmarketcap", "bnb-chain"],
+    examples: ["Analyze Venus yield", "Stake CAKE on PancakeSwap and check CMC market data", "Analyze yield for symbol: NVDA platformId: bstock"],
+    inputModes: ["text"],
+    outputModes: ["application/json"]
+  }, {
+    id: "termix-yield-analysis",
+    name: "TermiX yield analysis",
+    description: "Read-only comparison of tokenized-stock underlying dividend yield and BNB Simple Earn flexible APY. These are different measures, not guaranteed returns or a trade signal. No wallet transaction is signed, built, or forwarded.",
+    tags: ["termix", "yield", "tokenized-stocks", "bnb-chain", "read-only"],
+    examples: [
+      "Analyze yield for symbol: NVDA platformId: bstock",
+      "Compare tokenized-stock dividend yield with BNB flexible APY"
+    ],
+    inputModes: ["text"],
+    outputModes: ["application/json"]
+  }]
+};
+
+app.get("/.well-known/agent-card.json", (req, res) => {
+  const host = req.hostname;
+  const isPhoveusHost =
+    host === "phoveus.vercel.app" ||
+    /^phoveus-[a-z0-9-]+-wadezigh\.vercel\.app$/.test(host);
+  const card = {
+    ...A2A_CARD,
+    url: isPhoveusHost
+      ? `https://${host}/api/a2a`
+      : A2A_CARD.url,
+  };
+  res.set("Cache-Control", "public, max-age=300").json(card);
+});
+
+app.post("/api/a2a", simpleRateLimit(20), async (req, res) => {
+  const rpc = req.body;
+  const id = rpc && Object.hasOwn(rpc, "id") ? rpc.id : null;
+  const send = (payload) => res.status(200).json({ jsonrpc: "2.0", id, ...payload });
+  const fail = (code, message) => send({ error: { code, message } });
+
+  if (!rpc || Array.isArray(rpc) || rpc.jsonrpc !== "2.0" ||
+      !Object.hasOwn(rpc, "id") ||
+      !(typeof id === "string" ||
+        (typeof id === "number" && Number.isSafeInteger(id))) ||
+      typeof rpc.method !== "string") {
+    return fail(-32600, "Invalid JSON-RPC request.");
+  }
+  if (rpc.method !== "message/send") {
+    return fail(-32601, "Unsupported A2A method.");
+  }
+
+  const message = rpc.params?.message;
+  if (!message || message.role !== "user" || !Array.isArray(message.parts)) {
+    return fail(-32602, "Expected params.message with role user and parts.");
+  }
+
+  const input = message.parts
+    .filter(p => p && typeof p.text === "string")
+    .map(p => p.text)
+    .join(" ")
+    .slice(0, 2000);
+
+
+  const defiIntent = /\b(venus|pancake\s*swap|pancakeswap|staking|stake|liquidity pool|yield farm)\b/i.test(input);
+  let captured;
+
+  if (defiIntent) {
+    try {
+      const report = await runDefiTask({ message: input }, {
+        getCmcQuote,
+        readPancakeSwapBscPools,
+        readVenusBnbMarket,
+        readVenusUsdtEarn,
+        assessVenusDeposit,
+        venusMarketAddress: VENUS_AGENT_CONFIG.marketAddress,
+      });
+      return send({
+        result: {
+          kind: "task",
+          id: "phoveus-defi-" + String(id),
+          contextId: "phoveus-context-" + String(id),
+          status: getDefiTaskStatus(report),
+          artifacts: [{
+            artifactId: "defi-task-report",
+            name: "Phoveus DeFi task report",
+            parts: [{ kind: "data", data: report }]
+          }]
+        }
+      });
+    } catch (err) {
+      return fail(-32602, err instanceof Error ? err.message : "Unable to route DeFi task.");
+    }
+  }
+
+
+  const symbol = (input.match(/\b(?:symbol|ticker)\s*[:=]\s*([A-Z0-9._-]{1,20})/i)?.[1] || "NVDA").toUpperCase();
+  const platformId = (input.match(/\bplatform(?:Id)?\s*[:=]\s*(ondo|bstock)\b/i)?.[1] || "bstock").toLowerCase();
+
+  const fakeReq = { query: { symbol, platformId }, ip: req.ip };
+  const fakeRes = {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    json(value) { captured = { statusCode: this.statusCode, body: value }; return value; }
+  };
+
+  try {
+    await termixYieldHandler(fakeReq, fakeRes);
+    if (!captured || captured.statusCode >= 400) {
+      return fail(-32602, captured?.body?.error || "Invalid yield-analysis parameters.");
+    }
+
+    return send({
+      result: {
+        kind: "task",
+        id: "phoveus-yield-" + String(id),
+        contextId: "phoveus-context-" + String(id),
+        status: { state: "completed" },
+        artifacts: [{
+          artifactId: "yield-report",
+          name: "Read-only yield report",
+          parts: [{
+            kind: "data",
+            data: {
+              ...captured.body,
+              executionLocked: true,
+              orderForwarded: false
+            }
+          }]
+        }]
+      }
+    });
+  } catch {
+    return fail(-32000, "Yield analysis failed. No transaction was sent.");
+  }
+});
 
 app.get("/api/rwa/yield", simpleRateLimit(20), async (req, res) => {
   const symbol = String(req.query.symbol || "NVDA").trim().toUpperCase();
@@ -1163,27 +1468,51 @@ app.get("/api/rwa/yield", simpleRateLimit(20), async (req, res) => {
   let rwaSource = "unavailable";
   let rwaError = null;
   try {
-    const search = await binanceWeb3Request("/api/v1/dex/market/rwa/search", { keyword: symbol, platformId });
-    const ticker = Array.isArray(search?.data)
-      ? search.data.find((item) => String(item?.ticker || "").toUpperCase() === symbol)
-      : null;
-    const found = ticker?.assets?.find((item) => String(item?.binanceChainId) === "56");
-    if (!found?.tokenContractAddress) {
-      rwaError = "No BNB Chain contract was returned. Yield was not inferred from the ticker.";
-    } else {
-      asset = {
-        symbol: ticker.ticker || symbol,
-        name: ticker.companyName || null,
-        platformId: found.platformId || platformId,
-        chainId: "56",
-        tokenContractAddress: found.tokenContractAddress,
+    if (platformId === "bstock" && symbol === "NVDA") {
+      // Keep this route aligned with the proven public RWA dynamic source used by TermiX.
+      const liveRwa = await readBinanceRwaMarketData({ symbol: "NVDAB" });
+      rwa = {
+        dividendYieldPct: liveRwa.underlyingStock.dividendYieldPct,
+        latestDividend: null,
+        unit: "percent",
       };
-      const profile = await binanceWeb3Request("/api/v1/dex/market/rwa/underlying-profile", {
-        binanceChainId: "56",
-        tokenContractAddress: found.tokenContractAddress,
-      });
-      rwa = readUnderlyingYield(profile);
-      rwaSource = rwa.dividendYieldPct === null ? "binance-missing-yield" : "binance-web3";
+      asset = {
+        symbol: liveRwa.symbol,
+        ticker: liveRwa.ticker,
+        platformId,
+        chainId: "56",
+        tokenContractAddress: liveRwa.contractAddress,
+        tokenPriceUsd: liveRwa.tokenPriceUsd,
+      };
+      rwaSource = rwa.dividendYieldPct === null
+        ? "binance-missing-yield"
+        : "binance-public-rwa-dynamic";
+      if (rwa.dividendYieldPct === null) {
+        rwaError = "Binance RWA stock dividend yield is missing. No yield was inferred.";
+      }
+    } else {
+      const search = await binanceWeb3Request("/api/v1/dex/market/rwa/search", { keyword: symbol, platformId });
+      const ticker = Array.isArray(search?.data)
+        ? search.data.find((item) => String(item?.ticker || "").toUpperCase() === symbol)
+        : null;
+      const found = ticker?.assets?.find((item) => String(item?.binanceChainId) === "56");
+      if (!found?.tokenContractAddress) {
+        rwaError = "No BNB Chain contract was returned. Yield was not inferred from the ticker.";
+      } else {
+        asset = {
+          symbol: ticker.ticker || symbol,
+          name: ticker.companyName || null,
+          platformId: found.platformId || platformId,
+          chainId: "56",
+          tokenContractAddress: found.tokenContractAddress,
+        };
+        const profile = await binanceWeb3Request("/api/v1/dex/market/rwa/underlying-profile", {
+          binanceChainId: "56",
+          tokenContractAddress: found.tokenContractAddress,
+        });
+        rwa = readUnderlyingYield(profile);
+        rwaSource = rwa.dividendYieldPct === null ? "binance-missing-yield" : "binance-web3";
+      }
     }
   } catch (err) {
     rwaSource = isBinanceRestrictedError(err) ? "restricted" : "unavailable";
@@ -1192,16 +1521,16 @@ app.get("/api/rwa/yield", simpleRateLimit(20), async (req, res) => {
       : "RWA dividend yield is unavailable. No yield was invented.";
   }
 
-  let bnb = { aprPct: null, asset: "BNB", productId: null, unit: "percent" };
+  let bnb = { apyPct: null, asset: "BNB", productId: null, rateType: "APY", unit: "percent" };
   let bnbSource = "unavailable";
   try {
     bnb = await fetchBnbFlexibleYield();
-    bnbSource = bnb.aprPct === null ? "binance-missing-apr" : "binance-simple-earn-flexible";
+    bnbSource = bnb.apyPct === null ? "binance-missing-apy" : "binance-simple-earn-flexible-apy";
   } catch {
     bnbSource = "unavailable";
   }
 
-  const comparison = compareRwaBnbYield({ rwaYieldPct: rwa.dividendYieldPct, bnbYieldPct: bnb.aprPct });
+  const comparison = compareRwaBnbYield({ rwaYieldPct: rwa.dividendYieldPct, bnbYieldPct: bnb.apyPct });
   return res.json({
     ok: true,
     utility: "rwa-bnb-yield",
@@ -1217,6 +1546,46 @@ app.get("/api/rwa/yield", simpleRateLimit(20), async (req, res) => {
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // Venus BNB market — read-only indexed data. No transaction path.
+
+app.get("/api/rwa/market-data", simpleRateLimit(20), async (_req, res) => {
+  const results = await Promise.allSettled([
+    readBinanceRwaMarketData({ symbol: "NVDAB" }),
+    readBscRwaToken(),
+    readVenusBnbMarket(),
+  ]);
+
+  const [binanceResult, tokenResult, venusResult] = results;
+  const binance = binanceResult.status === "fulfilled" ? binanceResult.value : null;
+  const token = tokenResult.status === "fulfilled" ? tokenResult.value : null;
+  const venus = venusResult.status === "fulfilled" ? venusResult.value : null;
+
+  const sourceStatus = {
+    binanceRwa: binance ? "ok" : "unavailable",
+    bscContract: token ? "ok" : "unavailable",
+    venusBnb: venus ? "ok" : "unavailable",
+  };
+
+  const ok = Boolean(binance || token || venus);
+
+  return res.status(ok ? 200 : 502).json({
+    ok,
+    symbol: "NVDAB",
+    market: binance,
+    tokenMetadata: token,
+    venusBnb: venus ? venus.market : null,
+    sourceStatus,
+    errors: {
+      binanceRwa: binance ? null : "Binance RWA market data unavailable.",
+      bscContract: token ? null : "BSC token metadata unavailable.",
+      venusBnb: venus ? null : "Venus BNB market data unavailable.",
+    },
+    readOnly: true,
+    executionLocked: true,
+    orderForwarded: false,
+    note: "Underlying stock dividend data is not proof of token yield. Market data is informational, not transaction authorization.",
+  });
+});
+
 app.get("/api/venus/bnb-market", simpleRateLimit(20), async (req, res) => {
   const accountAddress = String(req.query.accountAddress || "").trim();
 
@@ -1243,41 +1612,6 @@ app.get("/api/venus/bnb-market", simpleRateLimit(20), async (req, res) => {
       error: "Venus BNB market data is temporarily unavailable.",
       executionLocked: true,
       readOnly: true,
-    });
-  }
-});
-
-app.get("/api/venus/usdt-earn", simpleRateLimit(20), async (_req, res) => {
-  try {
-    const earn = await readVenusUsdtEarn();
-    return res.json(earn);
-  } catch (err) {
-    console.error("[/api/venus/usdt-earn] failed:", err.message);
-    return res.status(502).json({
-      ok: false,
-      protocol: "Venus",
-      error: "Venus USDT Earn market data is temporarily unavailable.",
-      readOnly: true,
-      executionLocked: true,
-      orderForwarded: false,
-    });
-  }
-});
-
-app.get("/api/pancakeswap/bsc-pools", simpleRateLimit(20), async (_req, res) => {
-  try {
-    const result = await readPancakeSwapBscPools();
-    return res.json(result);
-  } catch (err) {
-    console.error("[/api/pancakeswap/bsc-pools] failed:", err.message);
-    return res.status(502).json({
-      ok: false,
-      protocol: "PancakeSwap",
-      error: "PancakeSwap BNB Chain pool analytics are temporarily unavailable.",
-      readOnly: true,
-      executionLocked: true,
-      orderForwarded: false,
-      transactionBuilt: false,
     });
   }
 });
@@ -1347,6 +1681,98 @@ app.post("/api/defi/baw/preview", simpleRateLimit(6), async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
+
+// Venus agent status and deposit-intent assessment.
+// This does NOT simulate EVM execution, sign, or broadcast transactions.
+app.get("/api/venus/agent-status", simpleRateLimit(20), async (_req, res) => {
+  try {
+    const market = await readVenusBnbMarket();
+    return res.json({
+      ok: true,
+      agent: "Phoveus",
+      protocol: "Venus",
+      chainId: VENUS_AGENT_CONFIG.chainId,
+      marketAddress: VENUS_AGENT_CONFIG.marketAddress,
+      market,
+      mode: "intent-assessment-only",
+      executionAllowed: false,
+      readOnly: true,
+      orderForwarded: false,
+      note: "Market data is informational. Autonomous execution is disabled."
+    });
+  } catch {
+    return res.status(502).json({
+      ok: false,
+      agent: "Phoveus",
+      protocol: "Venus",
+      executionAllowed: false,
+      readOnly: true,
+      error: "Venus market status is unavailable."
+    });
+  }
+});
+
+app.post("/api/venus/deposit-assessment", simpleRateLimit(10), (req, res) => {
+  try {
+    const assessment = assessVenusDeposit({
+      amountBnb: req.body?.amountBnb,
+      chainId: VENUS_AGENT_CONFIG.chainId,
+      marketAddress: VENUS_AGENT_CONFIG.marketAddress
+    });
+
+    return res.json({
+      ok: true,
+      assessmentType: "deposit-intent-only-not-evm-simulation",
+      assessment,
+      executionAllowed: false,
+      transactionHash: null,
+      orderForwarded: false
+    });
+  } catch (err) {
+    return res.status(400).json({
+      ok: false,
+      executionAllowed: false,
+      orderForwarded: false,
+      error: err.message || "Deposit assessment failed."
+    });
+  }
+});
+
+// Venus USDT Earn — read-only market analytics.
+app.get("/api/venus/usdt-earn", simpleRateLimit(20), async (_req, res) => {
+  try {
+    return res.json(await readVenusUsdtEarn());
+  } catch (err) {
+    console.error("[/api/venus/usdt-earn] failed:", err.message);
+    return res.status(502).json({
+      ok: false,
+      protocol: "Venus",
+      error: "Venus USDT Earn market data is temporarily unavailable.",
+      readOnly: true,
+      executionLocked: true,
+      orderForwarded: false,
+    });
+  }
+});
+
+// PancakeSwap BNB Chain pools — read-only analytics.
+app.get("/api/pancakeswap/bsc-pools", simpleRateLimit(20), async (_req, res) => {
+  try {
+    return res.json(await readPancakeSwapBscPools());
+  } catch (err) {
+    console.error("[/api/pancakeswap/bsc-pools] failed:", err.message);
+    return res.status(502).json({
+      ok: false,
+      protocol: "PancakeSwap",
+      error: "PancakeSwap BNB Chain pool analytics are temporarily unavailable.",
+      readOnly: true,
+      executionLocked: true,
+      orderForwarded: false,
+      transactionBuilt: false,
+    });
+  }
+});
+
 // 3) MCP client — Binance Agent OS OAuth + Streamable HTTP
 // ---------------------------------------------------------------------------
 
@@ -1610,6 +2036,15 @@ app.post("/api/place-order", simpleRateLimit(10), async (req, res) => {
   }
 });
 
+// Public ERC-8004 agent card; no wallet secrets or transaction signing.
+app.get(
+  ["/.well-known/agent-registration.json", "/api/agent-registration"],
+  (_req, res) => {
+    res.set("Cache-Control", "public, max-age=300");
+    res.type("application/json").json(AGENT_REGISTRATION);
+  }
+);
+
 app.get("/healthz", async (req, res) => {
   const agentOsConfigured = Boolean(BINANCE_AGENT_OS_URL && (process.env.PHOVEUS_SESSION_SECRET || process.env.ADMIN_DEBUG_KEY));
   let agentOs = {
@@ -1644,10 +2079,14 @@ app.get("/", (_req, res) => {
   res.sendFile(APP_HTML);
 });
 
-app.listen(PORT, () => {
-  console.log(`Phoveus backend proxy running at http://localhost:${PORT}`);
-  console.log(`Allowed CORS origin: ${ALLOWED_ORIGIN}`);
-  console.log(`Claude reasoning: ${anthropic ? "enabled" : "disabled (using heuristic fallback)"}`);
-  console.log(`Binance Web3 RWA API: ${BINANCE_WEB3_API_KEY && BINANCE_WEB3_API_SECRET ? "configured" : "not configured"}`);
-  console.log(`Binance Agent OS MCP: ${BINANCE_AGENT_OS_URL ? "OAuth enabled" : "not configured"}`);
-});
+export default app;
+
+if (process.env.VERCEL !== "1") {
+  app.listen(PORT, () => {
+    console.log(`Phoveus backend proxy running at http://localhost:${PORT}`);
+    console.log(`Allowed CORS origin: ${ALLOWED_ORIGIN}`);
+    console.log(`Claude reasoning: ${anthropic ? "enabled" : "disabled (using heuristic fallback)"}`);
+    console.log(`Binance Web3 RWA API: ${BINANCE_WEB3_API_KEY && BINANCE_WEB3_API_SECRET ? "configured" : "not configured"}`);
+    console.log(`Binance Agent OS MCP: ${BINANCE_AGENT_OS_URL ? "OAuth enabled" : "not configured"}`);
+  });
+}

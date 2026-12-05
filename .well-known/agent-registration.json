@@ -1,7 +1,7 @@
 {
   "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
   "name": "Phoveus",
-  "description": "Phoveus is a BNB Chain yield and tokenized-stock market-clock intelligence agent. It compares on-chain token prices with reference prices, tracks market state and reference age, detects divergence, and fails closed during reopening-risk states. Read-only DeFi analytics include PancakeSwap BNB Chain indexed pools (TVL, 24h volume, source-reported APR) and Venus USDT supply-market data. These analytics are informational, not audited recommendations; Phoveus does not execute swaps, deposits, or redemptions through these integrations. Tokenized-stock order execution remains disabled. ERC-8004 identity registration is pending until the campaign wallet signs and the on-chain agentId is verified.",
+  "description": "Phoveus is a BNB Chain yield and tokenized-stock intelligence agent. It monitors Venus BNB and USDT lending markets, reports supply APY and market risk, analyzes PancakeSwap pool liquidity and APR, and tracks tokenized-stock market conditions. ERC-8004 identity: BNB Smart Chain mainnet agentId 372214. Yield comparisons distinguish underlying-stock dividend yield from token APY and BNB Simple Earn flexible APY. Analysis is read-only; no wallet transaction is signed or broadcast, no hires are claimed, and no qualifying on-chain actions are claimed.",
   "image": "https://phoveus.vercel.app/favicon.ico",
   "services": [
     {
@@ -11,7 +11,7 @@
     },
     {
       "name": "A2A",
-      "endpoint": "https://phoveus.vercel.app/.well-known/agent-registration.json",
+      "endpoint": "https://phoveus.vercel.app/api/a2a",
       "version": "0.3.0"
     },
     {
@@ -25,9 +25,16 @@
       "version": "1.0.0"
     }
   ],
-  "registrations": [],
+  "registrations": [
+    {
+      "agentId": 372214,
+      "agentRegistry": "eip155:56:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432"
+    }
+  ],
   "active": true,
   "category": "yield",
   "x402Support": false,
-  "supportedTrust": ["reputation"]
+  "supportedTrust": [
+    "reputation"
+  ]
 }
